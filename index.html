@@ -750,8 +750,15 @@ async function apiOnce(action, params, timeoutMs) {
     throw err;
   }
   if (!json || !json.success) {
-    const err = new Error((json && json.message) || 'Terjadi kesalahan pada server.');
+    const pesanServer = (json && json.message) || 'Terjadi kesalahan pada server.';
+    const err = new Error(pesanServer);
     err.code = json && json.code;
+    // Server tidak punya aksi ini di whitelist doPost (SYNC_ACTIONS di Code.js) -
+    // sebut nama aksinya biar jelas mana yang belum didaftarkan / belum di-deploy.
+    if (/tidak\s*dikenal|tidak\s*dikenali|tidak\s*terdaftar|unknown\s*action|not\s*(allowed|found|recognized)|tidak\s*diizinkan/i.test(pesanServer) && err.code !== 'AUTH_ERROR' && err.code !== 'BUSY') {
+      err.unknownAction = true;
+      err.message = 'Server belum mengenali aksi "' + action + '". Daftarkan di SYNC_ACTIONS (Code.js) lalu deploy ulang Web App versi baru. Pesan server: ' + pesanServer;
+    }
     throw err;
   }
   return json.data;
@@ -1242,11 +1249,15 @@ function bukaPenerimaanDraft(id) {
 // Download SEMUA produk (barcode -> data produk) sekali, simpan di memori (state.produkCache).
 // Setelah ini, scan barcode saat Penerimaan Barang tidak perlu tunggu network lagi -
 // tinggal cek ke cache lokal, jadi jauh lebih cepat (langsung ke layar Qty tanpa delay).
+// Barcode dari sheet kadang tersimpan sebagai angka (0 di depan hilang), sedangkan hasil scan
+// berupa teks. Samakan kuncinya: buang 0 di depan di kedua sisi.
+function normBarcode(b) { return String(b == null ? '' : b).trim().replace(/^0+/, ''); }
+
 function sinkronKatalogProduk() {
   guarded(async function () {
     const list = await api('apiListProdukUntukPenerimaan', { token: state.token });
     const map = {};
-    (list || []).forEach(function (p) { if (p.Barcode) map[p.Barcode] = p; });
+    (list || []).forEach(function (p) { if (p.Barcode) map[normBarcode(p.Barcode)] = p; });
     state.produkCache = map;
     state.produkCacheAt = new Date();
     state.produkCacheCount = (list || []).length;
@@ -1260,7 +1271,7 @@ function cariProdukPenerimaan(barcode) {
   // Instan: kalau ketemu langsung ke layar Qty, kalau tidak ketemu langsung dianggap
   // produk baru (karena katalog sudah lengkap, tidak perlu double-check ke server lagi).
   if (state.produkCache) {
-    const produk = state.produkCache[barcode];
+    const produk = state.produkCache[normBarcode(barcode)];
     if (produk) { bukaQtyPenerimaan(produk); return; }
     state.barcodeBaru = barcode;
     goto('penerimaan-produk-baru');
@@ -1309,7 +1320,7 @@ function submitProdukBaruPenerimaan(nama, kategori, satuan, hargaBeli) {
     });
     // Masukkan juga ke cache lokal (kalau sudah pernah Sinkron Katalog) supaya kalau
     // barcode yang sama kescan lagi di sesi ini, langsung ketemu tanpa ke server.
-    if (state.produkCache && produk && produk.Barcode) state.produkCache[produk.Barcode] = produk;
+    if (state.produkCache && produk && produk.Barcode) state.produkCache[normBarcode(produk.Barcode)] = produk;
     state.barcodeBaru = '';
     bukaQtyPenerimaan(produk);
   });
@@ -1361,13 +1372,13 @@ function bukaLabel() {
 function muatKatalogLabel() {
   api('apiListProdukUntukLabel', { token: state.token }).then(function (list) {
     const map = {};
-    (list || []).forEach(function (p) { if (p.Barcode) map[String(p.Barcode)] = p; });
+    (list || []).forEach(function (p) { if (p.Barcode) map[normBarcode(p.Barcode)] = p; });
     state.labelCatalog = map;
   }).catch(function () {});
 }
 
 async function cariProdukLabel(barcode) {
-  const lokal = state.labelCatalog && state.labelCatalog[barcode];
+  const lokal = state.labelCatalog && state.labelCatalog[normBarcode(barcode)];
   if (lokal) return lokal;
   return api('apiCariProdukLabel', { token: state.token, barcode: barcode });
 }
@@ -2094,7 +2105,7 @@ const VIEWS = {
       '<div class="field"><label>Nama Produk *</label><input type="text" id="in-pb-nama" placeholder="Contoh: Biskuit Roma Kelapa 300g" /></div>' +
       '<div class="field"><label>Kategori *</label>' +
         '<select id="in-pb-kategori">' +
-          '<option>Makanan Ringan</option><option>Minuman</option><option>Makanan Instan</option><option>Bahan Pokok</option><option>Lainnya</option>' +
+          '<option>Makanan Ringan</option><option>Mie Instan</option><option>Sembako &amp; Bumbu</option><option>Minuman</option><option>Roti &amp; Kue</option><option>Beku &amp; Kalengan</option><option>Rokok</option><option>Perawatan &amp; Kosmetik</option><option>Bayi &amp; Wanita</option><option>Obat &amp; P3K</option><option>Rumah Tangga &amp; Kebersihan</option><option>ATK &amp; Pulsa</option><option>Sayur &amp; Daging Segar</option><option>Jajanan</option><option>Bakaran</option><option>Seblak</option><option>Kopi</option><option>Es Teh</option><option>Topping</option><option>Bahan Pokok</option><option>Makanan Instan</option><option>Lainnya</option>' +
         '</select></div>' +
       '<div class="field"><label>Satuan *</label>' +
         '<select id="in-pb-satuan">' +
