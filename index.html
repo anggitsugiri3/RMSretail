@@ -1446,6 +1446,14 @@ function kirimLabelKeServer() {
   guarded(async function () {
     const ids = state.labelList.map(function (x) { return x.ProdukId; }).reverse(); // urutan scan
     const hasil = await api('apiKirimAntrianLabel', { token: state.token, produkIds: ids });
+    // Jangan anggap sukses & jangan kosongkan daftar kalau server tidak menyimpan/mengenali
+    // satu pun produk (dulu tetap "Terkirim: 0 label" lalu daftar HP hilang).
+    const masuk = (Number(hasil && hasil.ditambahkan) || 0) + (Number(hasil && hasil.sudahAda) || 0);
+    if (!hasil || masuk === 0) {
+      throw new Error('Server tidak menyimpan satu pun label' +
+        (hasil && hasil.tidakDitemukan ? ' (' + hasil.tidakDitemukan + ' produk nonaktif/tidak ditemukan)' : '') +
+        '. Daftar di HP tidak dihapus, coba kirim lagi.');
+    }
     state.labelList = [];
     simpanLabelList();
     showToast('Terkirim: ' + hasil.ditambahkan + ' label.' +
